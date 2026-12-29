@@ -5,11 +5,47 @@ import { RouterUtil } from '../common/router/RouterUtil'
 import { LoadingView } from '../components/LoadingView'
 import promptAction from '@ohos.promptAction'
 
+class FavoriteWordsDataSource implements IDataSource {
+  private words: Word[] = []
+  private listeners: Set<DataChangeListener> = new Set<DataChangeListener>()
+
+  totalCount(): number {
+    return this.words.length
+  }
+
+  getData(index: number): Word {
+    return this.words[index]
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    this.listeners.add(listener)
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    this.listeners.delete(listener)
+  }
+
+  setWords(words: Word[]): void {
+    this.words = words
+    this.listeners.forEach((listener: DataChangeListener) => listener.onDataReloaded())
+  }
+
+  removeWord(wordId: number): void {
+    const index = this.words.findIndex((word: Word) => word.id === wordId)
+    if (index < 0) {
+      return
+    }
+    this.words.splice(index, 1)
+    this.listeners.forEach((listener: DataChangeListener) => listener.onDataDelete(index))
+  }
+}
+
 @Entry
 @Component
 export struct FavoriteWordsPage {
   @State isLoading: boolean = true
-  @State favoriteWords: Word[] = []
+  @State favoriteCount: number = 0
+  private favoriteWords: FavoriteWordsDataSource = new FavoriteWordsDataSource()
   
   aboutToAppear(): void {
     this.loadFavorites()
@@ -18,7 +54,8 @@ export struct FavoriteWordsPage {
   private async loadFavorites(): Promise<void> {
     this.isLoading = true
     try {
-      this.favoriteWords = await WordService.getFavoriteWords()
+      this.favoriteWords.setWords(await WordService.getFavoriteWords())
+      this.favoriteCount = this.favoriteWords.totalCount()
     } catch (err) {
       console.error(`[FavoriteWordsPage] 加载失败: ${JSON.stringify(err)}`)
     }
@@ -28,7 +65,8 @@ export struct FavoriteWordsPage {
   private async removeFavorite(wordId: number): Promise<void> {
     const ok = await WordService.toggleFavorite(wordId, false)
     if (ok) {
-      this.favoriteWords = this.favoriteWords.filter(w => w.id !== wordId)
+      this.favoriteWords.removeWord(wordId)
+      this.favoriteCount = this.favoriteWords.totalCount()
       promptAction.showToast({ message: '已取消收藏', duration: 1500 })
     }
   }
@@ -39,7 +77,7 @@ export struct FavoriteWordsPage {
 
       if (this.isLoading) {
         LoadingView({ tip: '正在加载喜欢的词本...' })
-      } else if (this.favoriteWords.length === 0) {
+      } else if (this.favoriteCount === 0) {
         this.EmptyView()
       } else {
         this.WordList()
@@ -68,7 +106,7 @@ export struct FavoriteWordsPage {
 
       Blank()
       
-      Text(`共 ${this.favoriteWords.length} 词`)
+      Text(`共 ${this.favoriteCount} 词`)
         .fontSize(FontSizeConst.BODY)
         .fontColor(ColorConst.TEXT_SECONDARY)
     }
@@ -101,7 +139,7 @@ export struct FavoriteWordsPage {
   @Builder
   WordList() {
     List({ space: SpacingConst.MD }) {
-      ForEach(this.favoriteWords, (word: Word) => {
+      LazyForEach(this.favoriteWords, (word: Word) => {
         ListItem() {
           this.WordItemCard(word)
         }
